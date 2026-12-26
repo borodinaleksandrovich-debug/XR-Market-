@@ -1,0 +1,509 @@
+name: generate
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: '8.11.1' }
+      - name: Create project
+        run: |
+          D=app/src/main/java/com/xrmarket/app
+          mkdir -p $D app/src/main/res/drawable
+          printf '.gradle/\nbuild/\n*.iml\nlocal.properties\n' > .gitignore
+          printf '# XR Market\n\nМаркетплейс на Kotlin и Jetpack Compose.\n\n    ./gradlew assembleRelease\n' > README.md
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx3g\n' > gradle.properties
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "XRMarket"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          EOF
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          android {
+              namespace = "com.xrmarket.app"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.xrmarket.app"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
+              buildFeatures { compose = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+                  freeCompilerArgs += "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"
+              }
+          }
+
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-core")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="XR Market" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#5B2EE5" android:pathData="M0,0h108v108h-108z" />
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M28,38L48,70M48,38L28,70M60,70V38H70a9,9 0,0 1,0 18H60M70,56L80,70" />
+          </vector>
+          EOF
+          cat > $D/MainActivity.kt <<'EOF'
+          package com.xrmarket.app
+
+          import android.os.Bundle
+          import androidx.activity.*
+          import androidx.activity.compose.*
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.ui.Modifier
+          import androidx.lifecycle.viewmodel.compose.viewModel
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge(SystemBarStyle.light(0, 0), SystemBarStyle.light(0, 0))
+                  setContent { MarketTheme { MarketApp() } }
+              }
+          }
+
+          @Composable
+          fun MarketApp(vm: MarketViewModel = viewModel()) {
+              var tab by rememberSaveable { mutableIntStateOf(0) }
+              var openId by rememberSaveable { mutableStateOf<Int?>(null) }
+              val open: (Product) -> Unit = { openId = it.id }
+              val product = catalog.find { it.id == openId }
+              if (product != null) {
+                  BackHandler { openId = null }
+                  ProductScreen(vm, product, { openId = null }, { openId = null; tab = 2 })
+                  return
+              }
+              BackHandler(enabled = tab != 0) { tab = 0 }
+              val tabs = listOf(
+                  "Главная" to Icons.Rounded.Home,
+                  "Избранное" to Icons.Rounded.Favorite,
+                  "Корзина" to Icons.Rounded.ShoppingCart,
+                  "Профиль" to Icons.Rounded.Person
+              )
+              Scaffold(bottomBar = {
+                  NavigationBar {
+                      tabs.forEachIndexed { i, (name, icon) ->
+                          NavigationBarItem(
+                              selected = tab == i,
+                              onClick = { tab = i },
+                              label = { Text(name) },
+                              icon = {
+                                  BadgedBox(badge = { if (i == 2 && vm.count > 0) Badge { Text("${vm.count}") } }) {
+                                      Icon(icon, name)
+                                  }
+                              }
+                          )
+                      }
+                  }
+              }) { padding ->
+                  Box(Modifier.padding(padding).fillMaxSize()) {
+                      when (tab) {
+                          0 -> HomeScreen(vm, open)
+                          1 -> FavoritesScreen(vm, open)
+                          2 -> CartScreen(vm) { tab = 3 }
+                          else -> ProfileScreen(vm)
+                      }
+                  }
+              }
+          }
+          EOF
+          cat > $D/Product.kt <<'EOF'
+          package com.xrmarket.app
+
+          data class Product(
+              val id: Int,
+              val title: String,
+              val category: String,
+              val emoji: String,
+              val price: Long,
+              val oldPrice: Long,
+              val rating: Double,
+              val about: String
+          ) {
+              val discount get() = (oldPrice - price) * 100 / oldPrice
+          }
+
+          fun Long.money() = "%,d сум".format(this).replace(',', ' ')
+
+          val categories = listOf("Все", "Электроника", "Одежда", "Дом", "Красота", "Спорт")
+
+          val catalog = listOf(
+              Product(1, "Беспроводные наушники", "Электроника", "🎧", 249000, 390000, 4.8, "Шумоподавление и до 30 часов работы."),
+              Product(2, "Смарт-часы", "Электроника", "⌚", 459000, 620000, 4.7, "Пульс, сон, уведомления и защита от воды."),
+              Product(3, "Смартфон 128 ГБ", "Электроника", "📱", 2390000, 2790000, 4.9, "Яркий экран и камера 50 Мп."),
+              Product(4, "Кроссовки", "Одежда", "👟", 329000, 450000, 4.6, "Лёгкие, с дышащим верхом."),
+              Product(5, "Худи оверсайз", "Одежда", "🧥", 189000, 260000, 4.5, "Плотный хлопок и свободный крой."),
+              Product(6, "Настольная лампа", "Дом", "💡", 129000, 170000, 4.7, "Три режима света и питание от USB."),
+              Product(7, "Кофеварка", "Дом", "☕", 690000, 850000, 4.8, "Эспрессо и капучино дома."),
+              Product(8, "Набор для ухода", "Красота", "🧴", 159000, 230000, 4.6, "Крем, сыворотка и гель для умывания."),
+              Product(9, "Футбольный мяч", "Спорт", "⚽", 119000, 150000, 4.7, "Пятый размер, для газона и зала."),
+              Product(10, "Гантели 2×5 кг", "Спорт", "🏋", 210000, 280000, 4.8, "Нескользящее покрытие.")
+          )
+          EOF
+          cat > $D/MarketViewModel.kt <<'EOF'
+          package com.xrmarket.app
+
+          import android.app.Application
+          import androidx.compose.runtime.*
+          import androidx.lifecycle.AndroidViewModel
+
+          class MarketViewModel(app: Application) : AndroidViewModel(app) {
+              private val prefs = app.getSharedPreferences("market", 0)
+              val cart = mutableStateMapOf<Int, Int>()
+              val favorites = mutableStateListOf<Int>()
+              val orders = mutableStateListOf<String>()
+
+              val count get() = cart.values.sum()
+              val total get() = cart.entries.sumOf { (id, n) -> catalog.first { it.id == id }.price * n }
+
+              init {
+                  read("cart", ";").forEach {
+                      val (id, n) = it.split(":")
+                      cart[id.toInt()] = n.toInt()
+                  }
+                  read("favorites", ";").forEach { favorites.add(it.toInt()) }
+                  orders.addAll(read("orders", "§"))
+              }
+
+              fun change(id: Int, delta: Int) {
+                  val n = (cart[id] ?: 0) + delta
+                  if (n > 0) cart[id] = n else cart.remove(id)
+                  save()
+              }
+
+              fun toggle(id: Int) {
+                  if (!favorites.remove(id)) favorites.add(id)
+                  save()
+              }
+
+              fun order(contacts: String) {
+                  orders.add(0, "Заказ №${orders.size + 1} на ${total.money()}\n${contacts.replace("§", "")}")
+                  cart.clear()
+                  save()
+              }
+
+              private fun read(key: String, separator: String) =
+                  prefs.getString(key, "")!!.split(separator).filter { it.isNotEmpty() }
+
+              private fun save() {
+                  prefs.edit()
+                      .putString("cart", cart.entries.joinToString(";") { "${it.key}:${it.value}" })
+                      .putString("favorites", favorites.joinToString(";"))
+                      .putString("orders", orders.joinToString("§"))
+                      .apply()
+              }
+          }
+          EOF
+          cat > $D/Components.kt <<'EOF'
+          package com.xrmarket.app
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.grid.*
+          import androidx.compose.foundation.shape.*
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.*
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.input.KeyboardType
+          import androidx.compose.ui.text.style.*
+          import androidx.compose.ui.unit.*
+
+          val Violet = Color(0xFF5B2EE5)
+          val Sale = Color(0xFFD92D4A)
+          val Soft = Color(0xFFF3F1FA)
+
+          @Composable
+          fun MarketTheme(content: @Composable () -> Unit) = MaterialTheme(
+              colorScheme = lightColorScheme(
+                  primary = Violet, secondaryContainer = Color(0xFFE6DEFF), background = Color.White,
+                  surface = Color.White, surfaceContainer = Soft, surfaceContainerHighest = Soft
+              ),
+              content = content
+          )
+
+          @Composable
+          fun Title(text: String) = Text(text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+
+          @Composable
+          fun Heart(on: Boolean) = Icon(
+              if (on) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+              "В избранное", tint = if (on) Sale else Color.Gray
+          )
+
+          @Composable
+          fun Picture(product: Product, modifier: Modifier, size: Int) =
+              Box(modifier.clip(RoundedCornerShape(20.dp)).background(Soft), Alignment.Center) {
+                  Text(product.emoji, fontSize = size.sp)
+              }
+
+          @Composable
+          fun Field(value: String, label: String, type: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) =
+              OutlinedTextField(
+                  value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+                  shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(keyboardType = type)
+              )
+
+          @Composable
+          fun ProductGrid(vm: MarketViewModel, products: List<Product>, open: (Product) -> Unit, header: @Composable () -> Unit) {
+              LazyVerticalGrid(
+                  GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)
+              ) {
+                  item(span = { GridItemSpan(maxLineSpan) }) { header() }
+                  items(products, key = { it.id }) { ProductCard(vm, it, open) }
+              }
+          }
+
+          @Composable
+          fun ProductCard(vm: MarketViewModel, p: Product, open: (Product) -> Unit) {
+              Column(Modifier.clickable { open(p) }) {
+                  Box {
+                      Picture(p, Modifier.fillMaxWidth().aspectRatio(0.9f), 72)
+                      Text(
+                          "−${p.discount}%",
+                          Modifier.align(Alignment.BottomStart).padding(8.dp).background(Sale, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+                          color = Color.White, fontSize = 12.sp
+                      )
+                      IconButton({ vm.toggle(p.id) }, Modifier.align(Alignment.TopEnd)) { Heart(p.id in vm.favorites) }
+                  }
+                  Text(p.price.money(), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                  Text(p.oldPrice.money(), textDecoration = TextDecoration.LineThrough, color = Color.Gray, fontSize = 12.sp)
+                  Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text("★ ${p.rating}", color = Color.Gray, fontSize = 12.sp)
+                  FilledTonalButton({ vm.change(p.id, 1) }, Modifier.fillMaxWidth()) { Text("В корзину") }
+              }
+          }
+          EOF
+          cat > $D/HomeScreen.kt <<'EOF'
+          package com.xrmarket.app
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyRow
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.*
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.Search
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.*
+
+          @Composable
+          fun HomeScreen(vm: MarketViewModel, open: (Product) -> Unit) {
+              var query by rememberSaveable { mutableStateOf("") }
+              var category by rememberSaveable { mutableStateOf(categories[0]) }
+              val found = catalog.filter {
+                  (category == categories[0] || it.category == category) && it.title.contains(query, true)
+              }
+              ProductGrid(vm, found, open) {
+                  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                      Text("XR Market", fontSize = 28.sp, fontWeight = FontWeight.Black, color = Violet)
+                      OutlinedTextField(
+                          query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Искать товары") },
+                          leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = CircleShape
+                      )
+                      Column(
+                          Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                              .background(Brush.linearGradient(listOf(Violet, Color(0xFFB04CF0)))).padding(24.dp)
+                      ) {
+                          Text("Скидки недели", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                          Text("Выгодные цены на технику и не только", color = Color.White)
+                      }
+                      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          items(categories) { FilterChip(it == category, { category = it }, { Text(it) }) }
+                      }
+                      if (found.isEmpty()) Text("Ничего не нашлось")
+                  }
+              }
+          }
+
+          @Composable
+          fun FavoritesScreen(vm: MarketViewModel, open: (Product) -> Unit) =
+              ProductGrid(vm, catalog.filter { it.id in vm.favorites }, open) {
+                  Title(if (vm.favorites.isEmpty()) "В избранном пока пусто" else "Избранное")
+              }
+          EOF
+          cat > $D/ProductScreen.kt <<'EOF'
+          package com.xrmarket.app
+
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.*
+
+          @Composable
+          fun ProductScreen(vm: MarketViewModel, p: Product, onBack: () -> Unit, onCart: () -> Unit) {
+              val added = p.id in vm.cart.keys
+              Scaffold(
+                  topBar = {
+                      TopAppBar(
+                          title = {},
+                          navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") } },
+                          actions = { IconButton({ vm.toggle(p.id) }) { Heart(p.id in vm.favorites) } }
+                      )
+                  },
+                  bottomBar = {
+                      Button(
+                          { if (added) onCart() else vm.change(p.id, 1) },
+                          Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(56.dp)
+                      ) { Text(if (added) "Перейти в корзину" else "Добавить в корзину") }
+                  }
+              ) { padding ->
+                  Column(
+                      Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+                      verticalArrangement = Arrangement.spacedBy(12.dp)
+                  ) {
+                      Picture(p, Modifier.fillMaxWidth().height(300.dp), 140)
+                      Title(p.title)
+                      Text("★ ${p.rating}   ${p.category}")
+                      Text(p.price.money(), fontSize = 28.sp, fontWeight = FontWeight.Black, color = Violet)
+                      Text(p.about)
+                      Text("Доставка за 1–3 дня. Возврат в течение 10 дней.")
+                  }
+              }
+          }
+          EOF
+          cat > $D/CartScreen.kt <<'EOF'
+          package com.xrmarket.app
+
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.CheckCircle
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.ui.*
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.input.KeyboardType
+          import androidx.compose.ui.unit.*
+
+          @Composable
+          fun CartScreen(vm: MarketViewModel, onOrdered: () -> Unit) {
+              var address by rememberSaveable { mutableStateOf("") }
+              var phone by rememberSaveable { mutableStateOf("") }
+              LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  item { Title(if (vm.cart.isEmpty()) "Корзина пуста" else "Корзина") }
+                  items(catalog.filter { it.id in vm.cart.keys }, key = { it.id }) { p ->
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Picture(p, Modifier.size(88.dp), 40)
+                          Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                              Text(p.title)
+                              Text(p.price.money(), fontWeight = FontWeight.Bold)
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  TextButton({ vm.change(p.id, -1) }) { Text("−", fontSize = 22.sp) }
+                                  Text("${vm.cart[p.id] ?: 0}")
+                                  TextButton({ vm.change(p.id, 1) }) { Text("+", fontSize = 22.sp) }
+                              }
+                          }
+                      }
+                  }
+                  if (vm.cart.isNotEmpty()) item {
+                      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                          Field(address, "Адрес доставки") { address = it }
+                          Field(phone, "Телефон", KeyboardType.Phone) { phone = it }
+                          Button(
+                              { vm.order("$address, $phone"); onOrdered() },
+                              Modifier.fillMaxWidth().height(56.dp),
+                              enabled = address.isNotBlank() && phone.length >= 9
+                          ) { Text("Оформить на ${vm.total.money()}") }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun ProfileScreen(vm: MarketViewModel) {
+              LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  item { Title("Мои заказы") }
+                  if (vm.orders.isEmpty()) item { Text("Заказов пока нет") }
+                  items(vm.orders) { order ->
+                      Card(Modifier.fillMaxWidth()) {
+                          Row(Modifier.padding(16.dp)) {
+                              Icon(Icons.Rounded.CheckCircle, null, tint = Violet)
+                              Text(order, Modifier.padding(start = 12.dp))
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+      - name: Build
+        run: |
+          gradle wrapper
+          ./gradlew assembleRelease
+      - name: Commit
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git add -A
+          git commit -m "Add XR Market app"
+          git push
+      - uses: actions/upload-artifact@v6
+        with: { name: XRMarket, path: app/build/outputs/apk/release/app-release.apk }
